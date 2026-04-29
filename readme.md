@@ -1,91 +1,113 @@
-**Instalação e configuração**
+**Visão Geral**
 
-Para executar o projeto, crie e ative um ambiente virtual local:
+Este projeto simula a capacidade de uma plataforma acadêmica para um único tipo de requerimento: `Histórico Acadêmico - UNDB`.
+
+A análise combina:
+- medição real do tempo de atendimento com Selenium;
+- simulação de fila com `SimPy`;
+- estimativa de capacidade máxima antes de degradação;
+- comparação entre faixas de horário para identificar os melhores momentos de acesso.
+
+O modelo de fila utilizado atualmente é `M/M/1`:
+- chegadas aleatórias com distribuição exponencial;
+- tempo de serviço aleatório com distribuição exponencial;
+- um único servidor de atendimento.
+
+**Instalação**
+
+Crie e ative um ambiente virtual local:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Depois, instale as dependências com o `requirements.txt`:
+Instale as dependências do projeto:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Também é necessário criar e configurar o arquivo `.env` com o usuário e a senha do portal:
+**Configuração**
+
+Crie um arquivo `.env` na raiz do projeto com as credenciais do portal:
 
 ```env
 usuario=seu_usuario
 senha=sua_senha
 ```
 
-Sem essas credenciais, a etapa de medição real com Selenium não conseguirá acessar o portal.
+Essas credenciais são usadas pelo Selenium para acessar o portal e medir o tempo real do requerimento.
 
-**Resumo Objetivo**
-Análise de capacidade da plataforma para requerimento de histórico escolar com SimPy e Selenium
+**Execução**
 
-**Contexto**
-Este trabalho evolui a simulação para avaliar o comportamento da plataforma no fluxo de solicitação de histórico escolar, combinando medição real com Selenium e modelagem de fila com SimPy.
+Com a `venv` ativada, execute:
 
-**O que foi feito**
-- Adicionada medição do tempo real de um requerimento via Selenium.
-- Implementado fallback de tempo médio quando a coleta real falhar.
-- Criada simulação de fila com `SimPy` para um servidor único.
-- Adicionada análise de capacidade para estimar o limite antes de degradação.
-- Adicionada análise por faixa de horário para estimar melhor e pior momento de acesso.
-- Gerados relatórios CSV com dados detalhados e consolidados.
+```bash
+python simulacao.py
+```
 
-**Métricas produzidas**
-- Tempo médio de atendimento do requerimento
-- Tempo médio de espera em fila
-- Tempo médio total no sistema
-- Capacidade estimada em clientes por hora
-- Estimativa de clientes simultâneos
-- Melhor e pior faixa de horário para acesso
+Se preferir garantir o interpretador da virtualenv:
+
+```bash
+./.venv/bin/python simulacao.py
+```
+
+**O que o script faz**
+
+1. Lê `usuario` e `senha` a partir do `.env`.
+2. Acessa o portal com Selenium e tenta executar o fluxo do requerimento de histórico escolar.
+3. Mede o tempo real desse atendimento.
+4. Usa esse tempo como base para simular cenários de fila com `SimPy`.
+5. Calcula a capacidade da plataforma antes de começar a degradar.
+6. Compara diferentes faixas de horário com base em um perfil estimado de demanda.
+7. Gera relatórios em CSV com os resultados.
+
+**Estrutura da simulação**
+
+- `medir_tempo_real_selenium`
+  Mede o tempo real do requerimento no portal.
+
+- `processo_requerimento`
+  Representa o atendimento de um cliente dentro da simulação.
+
+- `gerador_chegadas`
+  Gera a chegada dos clientes ao sistema ao longo do tempo.
+
+- `simular_cenario`
+  Executa um cenário de fila com uma taxa de chegada específica.
+
+- `analisar_capacidade`
+  Testa vários níveis de carga para encontrar o último cenário saudável e o primeiro cenário crítico.
+
+- `analisar_melhor_horario`
+  Compara faixas de horário usando o perfil de demanda definido no código.
+
+**Métricas geradas**
+
+- tempo médio de atendimento;
+- tempo médio de espera em fila;
+- tempo médio total no sistema;
+- utilização estimada do servidor;
+- clientes por hora;
+- clientes simultâneos estimados;
+- maior espera observada;
+- melhor horário e pior horário de acesso.
 
 **Arquivos gerados**
+
 - `simulacao_integrada.csv`
+  Detalhamento do último cenário saudável. Se nenhum cenário saudável existir, o arquivo registra o primeiro cenário crítico.
+
 - `analise_capacidade.csv`
+  Consolidação dos cenários testados para identificar o ponto em que o sistema começa a ficar lento.
+
 - `analise_horarios.csv`
+  Comparação entre as faixas de horário simuladas.
 
+**Regras importantes**
 
-O arquivo `simulacao.py` faz uma simulação de capacidade da plataforma para um único tipo de requerimento: `Histórico Acadêmico - UNDB`.
-
-Ele está dividido em 5 partes principais:
-
-1. **Leitura de configuração**
-   A função config do python-decouple busca `usuario` e `senha` no `.env` ou nas variáveis de ambiente.
-
-2. **Medição de tempo real com Selenium**
-   A função `medir_tempo_real_selenium` tenta entrar no portal, localizar o requerimento de histórico escolar, preencher a solicitação e medir quanto tempo esse fluxo leva.
-   Se o Selenium não estiver disponível ou falhar, o script usa um tempo padrão de `1.5 minuto`.
-
-3. **Simulação da fila com SimPy**
-   As funções `processo_requerimento`, `gerador_chegadas` e `simular_cenario` simulam clientes chegando ao sistema e sendo atendidos por um único servidor.
-   Para cada cliente, o script registra:
-   - hora de chegada
-   - início do atendimento
-   - tempo de serviço
-   - tempo de espera na fila
-   - tempo total no sistema
-
-4. **Análise de capacidade e horários**
-   A função `analisar_capacidade` testa vários níveis de carga para descobrir:
-   - quantos clientes por hora a plataforma aguenta antes de degradar
-   - em que ponto ela começa a ficar lenta
-   - quantos clientes simultâneos isso representa aproximadamente
-
-   A função `analisar_melhor_horario` usa um perfil estimado de demanda por faixa de horário para apontar:
-   - melhor horário para acessar
-   - pior horário para acessar
-
-5. **Geração de relatórios**
-   O `main()` em `simulacao.py` executa tudo e salva 3 arquivos:
-   - `simulacao_integrada.csv`: detalhamento de uma simulação
-   - `analise_capacidade.csv`: cenários de capacidade
-   - `analise_horarios.csv`: comparação entre horários
-
-**Observações**
-- A análise de horários depende do perfil configurado em `PERFIL_HORARIOS`.
-- O modelo atual considera apenas um tipo de requerimento e um único servidor de atendimento.
+- Se o Selenium falhar durante a medição real, o script usa um fallback de `1.5` minuto para continuar a análise.
+- Se o requerimento `HISTÓRICO ACADÊMICO - UNDB` não for encontrado no portal, a operação de medição real é abortada para evitar gerar métricas inválidas dessa etapa.
+- O perfil de horários é estimado manualmente e pode ser ajustado no código para refletir dados reais de uso.
+- O projeto considera apenas um tipo de requerimento e um único servidor de atendimento.

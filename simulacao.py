@@ -70,9 +70,12 @@ def medir_tempo_real_selenium(usuario, senha):
         inicio_cronometro = time.time()
         linhas = driver.find_elements(By.XPATH, linhas_xpath)
 
+        requerimento_encontrado = False
+
         for indice, linha in enumerate(linhas, start=1):
             elemento_a = linha.find_element(By.XPATH, ".//td/a")
             if elemento_a.text.strip() == "HISTÓRICO ACADÊMICO - UNDB":
+                requerimento_encontrado = True
                 print("Achou o requerimento de histórico.")
                 driver.execute_script("arguments[0].click();", elemento_a)
                 time.sleep(5)
@@ -103,6 +106,9 @@ def medir_tempo_real_selenium(usuario, senha):
                 print(f"Requerimento {indice} processado com sucesso.")
                 break
 
+        if not requerimento_encontrado:
+            raise RuntimeError("O requerimento 'HISTÓRICO ACADÊMICO - UNDB' não foi encontrado no portal.")
+
         fim_cronometro = time.time()
         tempo_minutos = (fim_cronometro - inicio_cronometro) / 60.0
         tempos_coletados.append(tempo_minutos)
@@ -131,7 +137,8 @@ def processo_requerimento(env, id_cliente, servidor, intervalo_chegada, tempo_me
     with servidor.request() as req:
         yield req
         inicio_atendimento = env.now
-        tempo_servico = tempo_medio_servico
+        taxa_mu = 1.0 / tempo_medio_servico
+        tempo_servico = random.expovariate(taxa_mu)
         yield env.timeout(tempo_servico)
         fim_atendimento = env.now
 
@@ -182,7 +189,7 @@ def simular_cenario(lam, tempo_medio_servico, num_clientes, semente):
 
     media_espera = sum(tempos_espera) / len(tempos_espera)
     media_total = sum(tempos_totais) / len(tempos_totais)
-    pico_fila = max(tempos_espera) if tempos_espera else 0.0
+    maior_espera = max(tempos_espera) if tempos_espera else 0.0
     utilizacao = min(lam * tempo_medio_servico, 0.9999)
     clientes_por_hora = lam * 60
     clientes_simultaneos_estimados = clientes_por_hora * (media_total / 60.0)
@@ -193,7 +200,7 @@ def simular_cenario(lam, tempo_medio_servico, num_clientes, semente):
         "utilizacao": utilizacao,
         "tempo_medio_espera": media_espera,
         "tempo_medio_total": media_total,
-        "maior_espera": pico_fila,
+        "maior_espera": maior_espera,
         "clientes_simultaneos_estimados": clientes_simultaneos_estimados,
         "registros": registros,
     }
@@ -223,7 +230,8 @@ def analisar_capacidade(tempo_medio_servico):
     resultados_por_cenario = []
     ultimo_cenario_saudavel = None
     primeiro_cenario_critico = None
-    cenario_detalhado_csv = None
+    registros_cenario_saudavel = None
+    registros_cenario_critico = None
 
     lam = carga_base
     indice_cenario = 1
@@ -250,18 +258,33 @@ def analisar_capacidade(tempo_medio_servico):
 
         if ficou_lento and primeiro_cenario_critico is None:
             primeiro_cenario_critico = medias
-            cenario_detalhado_csv = repeticoes[0]["registros"]
+            registros_cenario_critico = repeticoes[0]["registros"]
             break
 
         ultimo_cenario_saudavel = medias
-        cenario_detalhado_csv = repeticoes[0]["registros"]
+        registros_cenario_saudavel = repeticoes[0]["registros"]
         lam += incremento
         indice_cenario += 1
 
-    if ultimo_cenario_saudavel is None:
-        ultimo_cenario_saudavel = resultados_por_cenario[0]
+    if ultimo_cenario_saudavel is None and primeiro_cenario_critico is not None:
+        ultimo_cenario_saudavel = {
+            "cenario": 0,
+            "lambda_por_minuto": 0.0,
+            "clientes_por_hora": 0.0,
+            "utilizacao": 0.0,
+            "tempo_medio_espera": 0.0,
+            "tempo_medio_total": 0.0,
+            "maior_espera": 0.0,
+            "clientes_simultaneos_estimados": 0.0,
+        }
 
-    return ultimo_cenario_saudavel, primeiro_cenario_critico, resultados_por_cenario, cenario_detalhado_csv
+    return (
+        ultimo_cenario_saudavel,
+        primeiro_cenario_critico,
+        resultados_por_cenario,
+        registros_cenario_saudavel,
+        registros_cenario_critico,
+    )
 
 
 def analisar_melhor_horario(tempo_medio_servico):
@@ -386,15 +409,19 @@ def salvar_csv_horarios(resultados, nome_arquivo):
 def exibir_resumo(tempo_medio_servico, cenario_saudavel, cenario_critico, melhor_faixa, pior_faixa):
     print("\n--- RESUMO DA ANÁLISE ---")
     print(f"Tempo médio do requerimento de histórico escolar: {tempo_medio_servico:.3f} min")
-    print(
-        "Capacidade recomendada antes de degradar: "
-        f"{cenario_saudavel['clientes_por_hora']:.0f} clientes/hora "
-        f"(aprox. {cenario_saudavel['clientes_simultaneos_estimados']:.1f} clientes simultâneos)"
-    )
-    print(
-        "Tempo médio total nesse limite saudável: "
-        f"{cenario_saudavel['tempo_medio_total']:.3f} min"
-    )
+
+    if cenario_saudavel["clientes_por_hora"] > 0:
+        print(
+            "Capacidade recomendada antes de degradar: "
+            f"{cenario_saudavel['clientes_por_hora']:.0f} clientes/hora "
+            f"(aprox. {cenario_saudavel['clientes_simultaneos_estimados']:.1f} clientes simultâneos)"
+        )
+        print(
+            "Tempo médio total nesse limite saudável: "
+            f"{cenario_saudavel['tempo_medio_total']:.3f} min"
+        )
+    else:
+        print("Nenhum cenário saudável foi encontrado antes do primeiro ponto crítico simulado.")
 
     if cenario_critico is not None:
         print(
@@ -436,11 +463,15 @@ def main():
         cenario_saudavel,
         cenario_critico,
         resultados_capacidade,
-        registros_detalhados,
+        registros_cenario_saudavel,
+        registros_cenario_critico,
     ) = analisar_capacidade(tempo_medio_real)
     melhor_faixa, pior_faixa, resultados_horarios = analisar_melhor_horario(tempo_medio_real)
 
-    salvar_csv_detalhado(registros_detalhados, "simulacao_integrada.csv")
+    if registros_cenario_saudavel is not None:
+        salvar_csv_detalhado(registros_cenario_saudavel, "simulacao_integrada.csv")
+    elif registros_cenario_critico is not None:
+        salvar_csv_detalhado(registros_cenario_critico, "simulacao_integrada.csv")
     salvar_csv_analise_capacidade(resultados_capacidade, "analise_capacidade.csv")
     salvar_csv_horarios(resultados_horarios, "analise_horarios.csv")
 
@@ -453,7 +484,10 @@ def main():
     )
 
     print("\nArquivos gerados:")
-    print("- simulacao_integrada.csv")
+    if registros_cenario_saudavel is not None:
+        print("- simulacao_integrada.csv (detalhamento do último cenário saudável)")
+    elif registros_cenario_critico is not None:
+        print("- simulacao_integrada.csv (detalhamento do primeiro cenário crítico)")
     print("- analise_capacidade.csv")
     print("- analise_horarios.csv")
 
