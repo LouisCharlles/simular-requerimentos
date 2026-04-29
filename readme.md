@@ -1,3 +1,27 @@
+**Instalação e configuração**
+
+Para executar o projeto, crie e ative um ambiente virtual local:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Depois, instale as dependências com o `requirements.txt`:
+
+```bash
+pip install -r requirements.txt
+```
+
+Também é necessário criar e configurar o arquivo `.env` com o usuário e a senha do portal:
+
+```env
+usuario=seu_usuario
+senha=sua_senha
+```
+
+Sem essas credenciais, a etapa de medição real com Selenium não conseguirá acessar o portal.
+
 **Resumo Objetivo**
 Análise de capacidade da plataforma para requerimento de histórico escolar com SimPy e Selenium
 
@@ -65,4 +89,3 @@ Ele está dividido em 5 partes principais:
 **Observações**
 - A análise de horários depende do perfil configurado em `PERFIL_HORARIOS`.
 - O modelo atual considera apenas um tipo de requerimento e um único servidor de atendimento.
-
