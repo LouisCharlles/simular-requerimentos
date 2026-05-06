@@ -53,6 +53,57 @@ Se preferir garantir o interpretador da virtualenv:
 ./.venv/bin/python simulacao.py
 ```
 
+Para subir a API HTTP e expor os resultados em JSON:
+
+```bash
+python simulacao.py --modo api
+```
+
+O endpoint ficará disponível em:
+
+```text
+GET /api/simulacao
+```
+
+Por padrão, a API usa o fallback da simulação e não abre o Selenium. Se quiser forçar a medição real no endpoint:
+
+```text
+GET /api/simulacao?usar_selenium=true
+```
+
+Também há um endpoint simples de verificação:
+
+```text
+GET /health
+```
+
+**Deploy no Render**
+
+O projeto já está preparado para deploy no Render com o arquivo `render.yaml`.
+
+Passos:
+
+1. Suba este repositório para o GitHub.
+2. No Render, escolha `New +` > `Blueprint`.
+3. Conecte o repositório.
+4. O Render vai ler o arquivo `render.yaml` e criar o serviço web.
+5. Depois do deploy, sua API ficará pública em uma URL como:
+
+```text
+https://seu-servico.onrender.com/api/simulacao
+```
+
+Variáveis de ambiente importantes no Render:
+
+- `FRONTEND_ORIGIN`
+  Defina o domínio do seu frontend, por exemplo `https://meu-frontend.vercel.app`.
+  Durante testes, `*` permite qualquer origem.
+
+Observação importante:
+
+- O deploy foi preparado para a API de simulação usando o fallback padrão.
+- A rota com `?usar_selenium=true` pode não funcionar no Render sem configuração adicional de navegador/driver no ambiente.
+
 **O que o script faz**
 
 1. Lê `usuario` e `senha` a partir do `.env`.
@@ -62,6 +113,7 @@ Se preferir garantir o interpretador da virtualenv:
 5. Calcula a capacidade da plataforma antes de começar a degradar.
 6. Compara diferentes faixas de horário com base em um perfil estimado de demanda.
 7. Gera relatórios em CSV com os resultados.
+8. Opcionalmente expõe esses mesmos resultados como JSON via API Flask.
 
 **Estrutura da simulação**
 
@@ -104,6 +156,22 @@ Se preferir garantir o interpretador da virtualenv:
 
 - `analise_horarios.csv`
   Comparação entre as faixas de horário simuladas.
+
+**Formato da API**
+
+O endpoint `/api/simulacao` retorna um JSON com:
+
+- `parametros`
+  Configurações usadas na simulação.
+
+- `resumo`
+  Principais conclusões para exibição no frontend.
+
+- `metricas`
+  Cenário saudável, cenário crítico, melhor faixa e pior faixa.
+
+- `csv`
+  Os dados finais equivalentes aos CSVs gerados, já serializados como listas JSON.
 
 **Regras importantes**
 

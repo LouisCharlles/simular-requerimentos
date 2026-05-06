@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: simulacao-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn simulacao:app --bind 0.0.0.0:$PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: FRONTEND_ORIGIN
+        value: "*"

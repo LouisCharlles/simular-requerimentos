@@ -1,7 +1,11 @@
+import argparse
 import csv
+import os
 import random
 import time
 from decouple import config
+from flask import Flask, jsonify, request
+from flask_cors import CORS
 import simpy
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -31,6 +35,11 @@ PERFIL_HORARIOS = [
     {"faixa": "20:00-23:00", "lambda_por_minuto": 0.22},
     {"faixa": "23:00-00:00", "lambda_por_minuto": 0.12},
 ]
+
+ARQUIVO_SIMULACAO = "simulacao_integrada.csv"
+ARQUIVO_CAPACIDADE = "analise_capacidade.csv"
+ARQUIVO_HORARIOS = "analise_horarios.csv"
+DEFAULT_FRONTEND_ORIGIN = "*"
 
 
 def medir_tempo_real_selenium(usuario, senha):
@@ -448,16 +457,53 @@ def exibir_resumo(tempo_medio_servico, cenario_saudavel, cenario_critico, melhor
     )
 
 
-def main():
-    usuario = config("usuario")
-    senha = config("senha")
+def gerar_resumo_resultados(tempo_medio_servico, cenario_saudavel, cenario_critico, melhor_faixa, pior_faixa):
+    if cenario_saudavel["clientes_por_hora"] > 0:
+        capacidade_recomendada = {
+            "clientes_por_hora": round(cenario_saudavel["clientes_por_hora"], 2),
+            "clientes_simultaneos_estimados": round(
+                cenario_saudavel["clientes_simultaneos_estimados"], 2
+            ),
+            "tempo_medio_total": round(cenario_saudavel["tempo_medio_total"], 4),
+        }
+    else:
+        capacidade_recomendada = None
 
-    try:
-        tempo_medio_real = medir_tempo_real_selenium(usuario, senha)
-    except Exception as e:
-        print(f"Falha ao medir via Selenium: {e}")
-        tempo_medio_real = FALLBACK_TEMPO_MEDIO_MINUTOS
-        print(f"Usando fallback de {tempo_medio_real:.1f} min para continuar a análise.")
+    inicio_lentidao = None
+    if cenario_critico is not None:
+        inicio_lentidao = {
+            "clientes_por_hora": round(cenario_critico["clientes_por_hora"], 2),
+            "tempo_medio_total": round(cenario_critico["tempo_medio_total"], 4),
+        }
+
+    return {
+        "tempo_medio_servico_minutos": round(tempo_medio_servico, 4),
+        "capacidade_recomendada": capacidade_recomendada,
+        "inicio_lentidao": inicio_lentidao,
+        "melhor_horario": {
+            "faixa": melhor_faixa["faixa"],
+            "tempo_medio_total": round(melhor_faixa["tempo_medio_total"], 4),
+        },
+        "pior_horario": {
+            "faixa": pior_faixa["faixa"],
+            "tempo_medio_total": round(pior_faixa["tempo_medio_total"], 4),
+        },
+    }
+
+
+def executar_analise(usar_selenium=True):
+    tempo_medio_real = FALLBACK_TEMPO_MEDIO_MINUTOS
+
+    if usar_selenium:
+        usuario = config("usuario")
+        senha = config("senha")
+
+        try:
+            tempo_medio_real = medir_tempo_real_selenium(usuario, senha)
+        except Exception as e:
+            print(f"Falha ao medir via Selenium: {e}")
+            tempo_medio_real = FALLBACK_TEMPO_MEDIO_MINUTOS
+            print(f"Usando fallback de {tempo_medio_real:.1f} min para continuar a análise.")
 
     (
         cenario_saudavel,
@@ -469,11 +515,119 @@ def main():
     melhor_faixa, pior_faixa, resultados_horarios = analisar_melhor_horario(tempo_medio_real)
 
     if registros_cenario_saudavel is not None:
-        salvar_csv_detalhado(registros_cenario_saudavel, "simulacao_integrada.csv")
+        salvar_csv_detalhado(registros_cenario_saudavel, ARQUIVO_SIMULACAO)
+        origem_registros = "ultimo_cenario_saudavel"
     elif registros_cenario_critico is not None:
-        salvar_csv_detalhado(registros_cenario_critico, "simulacao_integrada.csv")
-    salvar_csv_analise_capacidade(resultados_capacidade, "analise_capacidade.csv")
-    salvar_csv_horarios(resultados_horarios, "analise_horarios.csv")
+        salvar_csv_detalhado(registros_cenario_critico, ARQUIVO_SIMULACAO)
+        origem_registros = "primeiro_cenario_critico"
+    else:
+        origem_registros = None
+
+    salvar_csv_analise_capacidade(resultados_capacidade, ARQUIVO_CAPACIDADE)
+    salvar_csv_horarios(resultados_horarios, ARQUIVO_HORARIOS)
+
+    resumo = gerar_resumo_resultados(
+        tempo_medio_servico=tempo_medio_real,
+        cenario_saudavel=cenario_saudavel,
+        cenario_critico=cenario_critico,
+        melhor_faixa=melhor_faixa,
+        pior_faixa=pior_faixa,
+    )
+
+    return {
+        "parametros": {
+            "clientes_por_cenario": CLIENTES_POR_CENARIO,
+            "repeticoes_por_cenario": REPETICOES_POR_CENARIO,
+            "multiplicador_lentidao": MULTIPLICADOR_LENTIDAO,
+            "taxa_ocupacao_critica": TAXA_OCUPACAO_CRITICA,
+            "semente_aleatoria": SEMENTE_ALEATORIA,
+            "usar_selenium": usar_selenium,
+        },
+        "resumo": resumo,
+        "metricas": {
+            "cenario_saudavel": cenario_saudavel,
+            "cenario_critico": cenario_critico,
+            "melhor_faixa": melhor_faixa,
+            "pior_faixa": pior_faixa,
+        },
+        "csv": {
+            "simulacao_integrada": {
+                "arquivo": ARQUIVO_SIMULACAO,
+                "origem_registros": origem_registros,
+                "registros": (
+                    registros_cenario_saudavel
+                    if registros_cenario_saudavel is not None
+                    else registros_cenario_critico
+                ),
+            },
+            "analise_capacidade": {
+                "arquivo": ARQUIVO_CAPACIDADE,
+                "registros": resultados_capacidade,
+            },
+            "analise_horarios": {
+                "arquivo": ARQUIVO_HORARIOS,
+                "registros": resultados_horarios,
+            },
+        },
+    }
+
+
+def criar_app():
+    app = Flask(__name__)
+    frontend_origin = os.getenv("FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGIN)
+    CORS(app, resources={r"/api/*": {"origins": frontend_origin}})
+
+    @app.get("/health")
+    def health():
+        return jsonify({"status": "ok", "frontend_origin": frontend_origin})
+
+    @app.get("/api/simulacao")
+    def obter_simulacao():
+        usar_selenium = request.args.get("usar_selenium", "false").lower() == "true"
+
+        try:
+            resultado = executar_analise(usar_selenium=usar_selenium)
+            return jsonify(resultado)
+        except Exception as e:
+            return jsonify({"erro": str(e)}), 500
+
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Executa a simulacao no terminal ou sobe uma API para expor os resultados em JSON."
+    )
+    parser.add_argument(
+        "--modo",
+        choices=["cli", "api"],
+        default="cli",
+        help="Modo de execucao: cli para gerar CSVs e resumo no terminal, api para subir endpoint HTTP.",
+    )
+    parser.add_argument(
+        "--host",
+        default="0.0.0.0",
+        help="Host da API no modo api.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=5000,
+        help="Porta da API no modo api.",
+    )
+    args = parser.parse_args()
+
+    if args.modo == "api":
+        app.run(host=args.host, port=args.port)
+        return
+
+    resultado = executar_analise(usar_selenium=True)
+
+    cenario_saudavel = resultado["metricas"]["cenario_saudavel"]
+    cenario_critico = resultado["metricas"]["cenario_critico"]
+    melhor_faixa = resultado["metricas"]["melhor_faixa"]
+    pior_faixa = resultado["metricas"]["pior_faixa"]
+    tempo_medio_real = resultado["resumo"]["tempo_medio_servico_minutos"]
 
     exibir_resumo(
         tempo_medio_servico=tempo_medio_real,
@@ -484,12 +638,15 @@ def main():
     )
 
     print("\nArquivos gerados:")
-    if registros_cenario_saudavel is not None:
+    if resultado["csv"]["simulacao_integrada"]["origem_registros"] == "ultimo_cenario_saudavel":
         print("- simulacao_integrada.csv (detalhamento do último cenário saudável)")
-    elif registros_cenario_critico is not None:
+    elif resultado["csv"]["simulacao_integrada"]["origem_registros"] == "primeiro_cenario_critico":
         print("- simulacao_integrada.csv (detalhamento do primeiro cenário crítico)")
     print("- analise_capacidade.csv")
     print("- analise_horarios.csv")
+
+
+app = criar_app()
 
 
 if __name__ == "__main__":
