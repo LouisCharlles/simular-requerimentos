@@ -4,7 +4,7 @@ import os
 import random
 import time
 from decouple import config
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
 import simpy
 from selenium import webdriver
@@ -40,6 +40,8 @@ ARQUIVO_SIMULACAO = "simulacao_integrada.csv"
 ARQUIVO_CAPACIDADE = "analise_capacidade.csv"
 ARQUIVO_HORARIOS = "analise_horarios.csv"
 DEFAULT_FRONTEND_ORIGIN = "*"
+SWAGGER_UI_URL = "https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"
+SWAGGER_UI_CSS_URL = "https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"
 
 
 def medir_tempo_real_selenium(usuario, senha):
@@ -577,9 +579,151 @@ def criar_app():
     frontend_origin = os.getenv("FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGIN)
     CORS(app, resources={r"/api/*": {"origins": frontend_origin}})
 
+    def construir_openapi(base_url):
+        return {
+            "openapi": "3.0.3",
+            "info": {
+                "title": "API de Simulacao de Capacidade",
+                "version": "1.0.0",
+                "description": (
+                    "API para consultar os resultados da simulacao, incluindo resumo, "
+                    "metricas e os dados finais equivalentes aos CSVs em formato JSON."
+                ),
+            },
+            "servers": [{"url": base_url.rstrip("/")}],
+            "paths": {
+                "/health": {
+                    "get": {
+                        "summary": "Verifica a saude da API",
+                        "responses": {
+                            "200": {
+                                "description": "API disponivel",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "status": {"type": "string", "example": "ok"},
+                                                "frontend_origin": {
+                                                    "type": "string",
+                                                    "example": "*",
+                                                },
+                                            },
+                                        }
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+                "/api/simulacao": {
+                    "get": {
+                        "summary": "Retorna os dados finais da simulacao",
+                        "description": (
+                            "Executa a analise e retorna o resumo, metricas e os registros "
+                            "equivalentes aos CSVs em JSON."
+                        ),
+                        "parameters": [
+                            {
+                                "name": "usar_selenium",
+                                "in": "query",
+                                "required": False,
+                                "description": (
+                                    "Quando true, tenta medir o tempo real com Selenium antes "
+                                    "de rodar a simulacao. Em ambientes de deploy, o normal é false."
+                                ),
+                                "schema": {
+                                    "type": "boolean",
+                                    "default": False,
+                                },
+                            }
+                        ],
+                        "responses": {
+                            "200": {
+                                "description": "Simulacao executada com sucesso",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "parametros": {"type": "object"},
+                                                "resumo": {"type": "object"},
+                                                "metricas": {"type": "object"},
+                                                "csv": {"type": "object"},
+                                            },
+                                        }
+                                    }
+                                },
+                            },
+                            "500": {
+                                "description": "Erro ao executar a simulacao",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "erro": {"type": "string"},
+                                            },
+                                        }
+                                    }
+                                },
+                            },
+                        },
+                    }
+                },
+                "/openapi.json": {
+                    "get": {
+                        "summary": "Retorna a especificacao OpenAPI da API",
+                        "responses": {
+                            "200": {
+                                "description": "Especificacao OpenAPI em JSON",
+                            }
+                        },
+                    }
+                },
+                "/docs": {
+                    "get": {
+                        "summary": "Abre a interface Swagger UI",
+                        "responses": {
+                            "200": {
+                                "description": "Pagina HTML da documentacao interativa",
+                            }
+                        },
+                    }
+                },
+            },
+        }
+
     @app.get("/health")
     def health():
         return jsonify({"status": "ok", "frontend_origin": frontend_origin})
+
+    @app.get("/openapi.json")
+    def openapi_json():
+        return jsonify(construir_openapi(request.url_root))
+
+    @app.get("/docs")
+    def swagger_docs():
+        html = f"""<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Swagger UI</title>
+    <link rel="stylesheet" href="{SWAGGER_UI_CSS_URL}">
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="{SWAGGER_UI_URL}"></script>
+    <script>
+      window.ui = SwaggerUIBundle({{
+        url: "{request.url_root.rstrip('/')}/openapi.json",
+        dom_id: '#swagger-ui'
+      }});
+    </script>
+  </body>
+</html>
+"""
+        return Response(html, mimetype="text/html")
 
     @app.get("/api/simulacao")
     def obter_simulacao():

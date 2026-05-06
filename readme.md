@@ -77,6 +77,13 @@ Também há um endpoint simples de verificação:
 GET /health
 ```
 
+Documentação Swagger/OpenAPI disponível em:
+
+```text
+GET /docs
+GET /openapi.json
+```
+
 **Deploy no Render**
 
 O projeto já está preparado para deploy no Render com o arquivo `render.yaml`.
@@ -172,6 +179,14 @@ O endpoint `/api/simulacao` retorna um JSON com:
 
 - `csv`
   Os dados finais equivalentes aos CSVs gerados, já serializados como listas JSON.
+
+**Documentação dos endpoints**
+
+- `/docs`
+  Abre a interface Swagger UI no navegador.
+
+- `/openapi.json`
+  Retorna a especificação OpenAPI 3.0 da API para o frontend, Postman ou outras ferramentas.
 
 **Regras importantes**
 
